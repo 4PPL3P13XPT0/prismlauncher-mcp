@@ -4,7 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { loadConfig, migrateStateDir } from "./config.js";
 import { bridgeStatus, tryBridge } from "./bridge.js";
-import { bootstrapNas } from "./nas.js";
+import { linkMods } from "./link.js";
 import {
   cloneInstance,
   createInstance,
@@ -450,6 +450,16 @@ server.registerTool(
 );
 
 server.registerTool(
+  "link_mods",
+  {
+    description:
+      "Give every 'Unknown provider' mod (a jar with no mods/.index entry) Prism metadata by hash, keeping the exact installed version: Modrinth by sha1, then CurseForge by fingerprint when the user's own key is set (FlameKeyOverride). Writes Prism-format .pw.toml files so Prism can update the mods later. dryRun: true reports without writing.",
+    inputSchema: { instance: z.string(), dryRun: z.boolean().optional() },
+  },
+  async ({ instance, dryRun }) => text(await linkMods(cfg, instance, dryRun ?? false)),
+);
+
+server.registerTool(
   "check_mod_updates",
   {
     description:
@@ -766,15 +776,20 @@ server.registerTool(
   "stop_instance",
   {
     description:
-      "Kill the javaw process whose command line matches this instance exactly. Destructive: requires confirm: true.",
-    inputSchema: { id: z.string(), confirm: z.boolean().optional() },
+      "Close the instance's running game gracefully (like clicking the window's X, so the world saves) and wait up to timeoutSec (default 90) for it to exit. The game is found by its command line, else as a java child of this data dir's Prism. A game stuck on a dialog is reported as stillRunning; only force: true kills it (unsaved progress is lost). Requires confirm: true.",
+    inputSchema: {
+      id: z.string(),
+      confirm: z.boolean().optional(),
+      force: z.boolean().optional(),
+      timeoutSec: z.number().optional(),
+    },
   },
-  async ({ id, confirm }) => {
+  async ({ id, confirm, force, timeoutSec }) => {
     if (confirm === true && !cfg.readOnly) {
       const via = await tryBridge<{ id: string; stopped: boolean }>(cfg, "launch.stop", { id });
       if (via) return text({ ...via, viaBridge: true });
     }
-    return text(await stopInstance(cfg, id, confirm));
+    return text(await stopInstance(cfg, id, confirm, force ?? false, (timeoutSec ?? 90) * 1000));
   },
 );
 
@@ -960,8 +975,6 @@ server.registerTool(
   },
   async ({ instanceId, folder }) => text(await resolveBlockedMods(cfg, instanceId, folder)),
 );
-
-await bootstrapNas();
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

@@ -150,6 +150,66 @@ test("cfFingerprint matches MurmurHash2 seed-1 vectors and ignores whitespace", 
   assert.notEqual(cfFingerprint(Buffer.from("jei-1.20.1-quilt", "utf8")), plain);
 });
 
+// ---- fork additions ----
+import { tomlValue, trackedFileNames, writePrismIndex } from "../dist/pwtoml.js";
+import { safeJoin } from "../dist/safety.js";
+
+const PRISM_MR = "filename = 'krypton-1.0.jar'\nname = 'Krypton Reno'\nside = 'both'\n\n[download]\nhash = 'abc'\nhash-format = 'sha512'\nmode = 'url'\nurl = 'https://cdn.modrinth.com/x.jar'\n\n[update.modrinth]\nmod-id = 'JkxWVYwU'\nversion = 'SUeOFygw'\n";
+const PRISM_CF = "filename = 'atl.jar'\nname = 'AllTheLeaks'\n\n[download]\nmode = 'metadata:curseforge'\nurl = ''\n\n[update.curseforge]\nfile-id = 9498307\nproject-id = 1091339\n";
+
+test("tomlValue reads Prism's single-quoted and our double-quoted files", () => {
+  assert.equal(tomlValue(PRISM_MR, "filename"), "krypton-1.0.jar");
+  assert.equal(tomlValue(PRISM_MR, "mod-id", "update.modrinth"), "JkxWVYwU");
+  assert.equal(tomlValue(PRISM_MR, "version", "update.modrinth"), "SUeOFygw");
+  assert.equal(tomlValue(PRISM_MR, "mod-id", "update.curseforge"), undefined);
+  assert.equal(tomlValue(PRISM_CF, "url", "download"), "");
+  assert.equal(tomlValue('name = "a \\"b\\""\n', "name"), 'a "b"');
+});
+
+test("readInstalledIds / parseCfIndex accept Prism-written index files", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "idx-"));
+  const mods = path.join(dir, "mods");
+  fs.mkdirSync(path.join(mods, ".index"), { recursive: true });
+  fs.writeFileSync(path.join(mods, ".index", "krypton.pw.toml"), PRISM_MR);
+  fs.writeFileSync(path.join(mods, ".index", "atl.pw.toml"), PRISM_CF);
+  const ids = readInstalledIds(mods);
+  assert.equal(ids.get("JkxWVYwU")?.source, "modrinth");
+  assert.equal(ids.get("1091339")?.source, "curseforge");
+  assert.deepEqual(parseCfIndex(PRISM_CF, "atl"), { slug: "atl", fileName: "atl.jar", fileId: 9498307, projectId: 1091339 });
+  assert.deepEqual([...trackedFileNames(path.join(mods, ".index"))].sort(), ["atl.jar", "krypton-1.0.jar"]);
+});
+
+test("writePrismIndex output reads back with tomlValue", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "idx-"));
+  writePrismIndex(dir, {
+    slug: "demo",
+    name: "Demo 'Mod'",
+    filename: "demo-1.0.jar",
+    loaders: ["neoforge"],
+    mcVersions: ["1.21.1"],
+    releaseType: "release",
+    versionNumber: "1.0",
+    download: { mode: "url", url: "https://cdn.modrinth.com/d.jar", hashFormat: "sha512", hash: "ff" },
+    update: { modrinth: { modId: "AAAA", version: "BBBB" } },
+  });
+  const text = fs.readFileSync(path.join(dir, "demo.pw.toml"), "utf8");
+  assert.equal(tomlValue(text, "name"), "Demo 'Mod'");
+  assert.equal(tomlValue(text, "mod-id", "update.modrinth"), "AAAA");
+  assert.equal(tomlValue(text, "mode", "download"), "url");
+});
+
+test("safeJoin keeps pack paths inside the instance", () => {
+  const root = path.join(os.tmpdir(), "inst", "minecraft");
+  assert.equal(safeJoin(root, "mods/a.jar"), path.join(root, "mods", "a.jar"));
+  assert.equal(safeJoin(root, "../../evil.bat"), undefined);
+  assert.equal(safeJoin(root, "mods/../../x"), undefined);
+  assert.equal(safeJoin(root, "C:/Windows/evil.dll"), undefined);
+  assert.equal(safeJoin(root, "/etc/passwd"), undefined);
+  assert.equal(safeJoin(root, ""), undefined);
+  assert.equal(safeJoin(root + "2", "x") === undefined, false); // sibling-prefix dirs are separate roots
+  assert.equal(safeJoin(root, "../minecraft2/x"), undefined);
+});
+
 test("isCfPickDowngrade only fires for a strictly older pick", () => {
   const files = [
     { id: 10, fileDate: "2026-01-01T00:00:00Z" },

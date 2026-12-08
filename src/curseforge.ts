@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { instanceDir, mcpHome, type PrismConfig } from "./config.js";
 import { parseIni, iniGet } from "./ini.js";
-import { audit, backupFiles, requireWritable } from "./safety.js";
+import { audit, backupFiles, requireWritable, safeJoin } from "./safety.js";
+import { tomlValue, writePrismIndex } from "./pwtoml.js";
 import { readInstalledIds } from "./modrinth.js";
 
 // CurseForge (Core API) support, per PLAN.md:
@@ -118,26 +119,35 @@ export interface CfFingerprintHit {
   file: string;
   modId: number;
   fileId: number;
+  cfFile: CfFile;
+}
+
+export function hasCfKey(cfg: PrismConfig): boolean {
+  return !!readGlobalCfg(cfg).flameKey;
 }
 
 // Identify jar files (names within modsDir) as CurseForge files by
-// fingerprint. Unmatched files simply do not appear in the result.
+// fingerprint. Matching is by fingerprint, so renamed or .disabled jars are
+// found too. Unmatched files simply do not appear in the result.
 export async function lookupCfFingerprints(
   cfg: PrismConfig,
   modsDir: string,
   fileNames: string[],
 ): Promise<CfFingerprintHit[]> {
   if (fileNames.length === 0) return [];
-  const fingerprints = fileNames.map((f) => cfFingerprint(fs.readFileSync(path.join(modsDir, f))));
-  const data = await cfPost<{ exactMatches?: { file: { id: number; modId: number; fileName: string } }[] }>(
+  const byPrint = new Map<number, string>();
+  for (const f of fileNames) byPrint.set(cfFingerprint(fs.readFileSync(path.join(modsDir, f))), f);
+  const data = await cfPost<{ exactMatches?: { file: CfFile & { fileFingerprint: number } }[] }>(
     cfg,
     "/fingerprints",
-    { fingerprints },
+    { fingerprints: [...byPrint.keys()] },
   );
-  const wanted = new Set(fileNames);
-  return (data.exactMatches ?? [])
-    .map((m) => ({ file: m.file.fileName, modId: m.file.modId, fileId: m.file.id }))
-    .filter((hit) => wanted.has(hit.file));
+  const out: CfFingerprintHit[] = [];
+  for (const m of data.exactMatches ?? []) {
+    const local = byPrint.get(m.file.fileFingerprint);
+    if (local) out.push({ file: local, modId: m.file.modId, fileId: m.file.id, cfFile: m.file });
+  }
+  return out;
 }
 
 export async function getCfModsByIds(cfg: PrismConfig, ids: number[]): Promise<CfMod[]> {
@@ -346,32 +356,35 @@ function recordBlocked(cfg: PrismConfig, instanceId: string, rec: BlockedRecord)
 
 // ---- install ----
 
-function writeCfIndexFile(
+// Prism's own layout for a CurseForge-tracked mod. A null downloadUrl
+// (distribution-blocked file) is recorded the way Prism does it:
+// mode 'metadata:curseforge' with an empty url.
+export function writeCfIndexFile(
   indexDir: string,
   slug: string,
   fileName: string,
   file: CfFile,
   modId: number,
-  downloadUrl: string,
+  downloadUrl: string | null,
+  modName?: string,
 ): void {
-  fs.mkdirSync(indexDir, { recursive: true });
-  const toml = [
-    `name = ${JSON.stringify(fileName.replace(/\.jar$/i, ""))}`,
-    `filename = ${JSON.stringify(fileName)}`,
-    `side = "both"`,
-    ``,
-    `[download]`,
-    `url = ${JSON.stringify(downloadUrl)}`,
-    `hash-format = "sha1"`,
-    `hash = ${JSON.stringify(fileSha1(file) ?? "")}`,
-    ``,
-    `[update]`,
-    `[update.curseforge]`,
-    `file-id = ${file.id}`,
-    `project-id = ${modId}`,
-    ``,
-  ].join("\n");
-  fs.writeFileSync(path.join(indexDir, `${slug}.pw.toml`), toml, "utf8");
+  const gv = file.gameVersions.map((v) => v.toLowerCase());
+  writePrismIndex(indexDir, {
+    slug,
+    name: modName ?? fileName.replace(/\.jar$/i, ""),
+    filename: fileName,
+    loaders: gv.filter((v) => Object.keys(LOADER_TYPE).includes(v)),
+    mcVersions: file.gameVersions.filter((v) => /^\d+\.\d+/.test(v)),
+    releaseType: cfReleaseLabel(file.releaseType),
+    versionNumber: file.displayName,
+    download: {
+      mode: downloadUrl ? "url" : "metadata:curseforge",
+      url: downloadUrl ?? "",
+      hashFormat: "sha1",
+      hash: fileSha1(file) ?? "",
+    },
+    update: { curseforge: { fileId: file.id, projectId: modId } },
+  });
 }
 
 async function downloadVerified(url: string, expectedSha1?: string): Promise<Buffer> {
@@ -430,7 +443,7 @@ async function installCfFile(
         const target = path.join(modsDir, file.fileName);
         if (fs.existsSync(target)) backupFiles(cfg, [target]);
         fs.writeFileSync(target, buf);
-        writeCfIndexFile(path.join(modsDir, ".index"), mod.slug, file.fileName, file, mod.id, mrUrl);
+        writeCfIndexFile(path.join(modsDir, ".index"), mod.slug, file.fileName, file, mod.id, mrUrl, mod.name);
         out.installed.push({ mod: mod.name, file: file.fileName, via: "modrinth-sha1-fallback" });
         ctx.visited.set(mod.id, file.id);
         await installDeps(cfg, instanceId, modsDir, file, out, ctx, depth);
@@ -457,7 +470,7 @@ async function installCfFile(
     const buf = await downloadVerified(file.downloadUrl as string, expected);
     if (fs.existsSync(target)) backupFiles(cfg, [target]);
     fs.writeFileSync(target, buf);
-    writeCfIndexFile(path.join(modsDir, ".index"), mod.slug, file.fileName, file, mod.id, file.downloadUrl as string);
+    writeCfIndexFile(path.join(modsDir, ".index"), mod.slug, file.fileName, file, mod.id, file.downloadUrl, mod.name);
     out.installed.push({ mod: mod.name, file: file.fileName });
   }
   ctx.visited.set(mod.id, file.id);
@@ -615,29 +628,14 @@ export async function resolveBlockedMods(
     if (fs.existsSync(target)) backupFiles(cfg, [target]);
     fs.copyFileSync(cand, target);
     // Minimal index entry so list_mods/update bookkeeping sees the file.
-    const indexDir = path.join(modsDir, ".index");
-    fs.mkdirSync(indexDir, { recursive: true });
     const slug = rec.modName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    fs.writeFileSync(
-      path.join(indexDir, `${slug}.pw.toml`),
-      [
-        `name = ${JSON.stringify(rec.fileName.replace(/\.jar$/i, ""))}`,
-        `filename = ${JSON.stringify(rec.fileName)}`,
-        `side = "both"`,
-        ``,
-        `[download]`,
-        `url = ${JSON.stringify(rec.url)}`,
-        `hash-format = "sha1"`,
-        `hash = ${JSON.stringify(rec.sha1)}`,
-        ``,
-        `[update]`,
-        `[update.curseforge]`,
-        `file-id = ${rec.fileId}`,
-        `project-id = ${rec.modId}`,
-        ``,
-      ].join("\n"),
-      "utf8",
-    );
+    writePrismIndex(path.join(modsDir, ".index"), {
+      slug,
+      name: rec.modName,
+      filename: rec.fileName,
+      download: { mode: "metadata:curseforge", url: "", hashFormat: "sha1", hash: rec.sha1 ?? "" },
+      update: { curseforge: { fileId: rec.fileId, projectId: rec.modId } },
+    });
     done.add(rec.fileId);
     resolved.push({ fileName: rec.fileName, from: cand });
   }
@@ -730,8 +728,8 @@ export async function importModpackCf(cfg: PrismConfig, zipPath: string, nameOve
     if (e.isDirectory) continue;
     if (!e.entryName.startsWith(overridesRoot + "/")) continue;
     const rel = e.entryName.slice(overridesRoot.length + 1);
-    const dest = path.join(mcDir, ...rel.split("/"));
-    if (!dest.startsWith(mcDir)) continue; // path traversal guard
+    const dest = safeJoin(mcDir, rel);
+    if (!dest) continue; // path traversal guard
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, e.getData());
     overrideFiles++;
@@ -772,13 +770,11 @@ export interface CfIndexEntry {
 }
 
 export function parseCfIndex(text: string, slug: string): CfIndexEntry | undefined {
-  const section = /\[update\.curseforge\]([\s\S]*)$/.exec(text);
-  if (!section) return undefined;
-  const fileId = /file-id\s*=\s*(\d+)/.exec(section[1]);
-  const projectId = /project-id\s*=\s*(\d+)/.exec(section[1]);
-  const fileName = /^filename\s*=\s*"([^"]+)"/m.exec(text);
+  const fileId = tomlValue(text, "file-id", "update.curseforge");
+  const projectId = tomlValue(text, "project-id", "update.curseforge");
+  const fileName = tomlValue(text, "filename");
   if (!fileId || !projectId || !fileName) return undefined;
-  return { slug, fileName: fileName[1], fileId: Number(fileId[1]), projectId: Number(projectId[1]) };
+  return { slug, fileName, fileId: Number(fileId), projectId: Number(projectId) };
 }
 
 export function readCfIndexEntries(modsDir: string): CfIndexEntry[] {

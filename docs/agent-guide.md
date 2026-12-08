@@ -36,7 +36,7 @@ running server (v0.8.0, 54 tools).
   directory.
 - Environment: `PRISM_DATA_DIR` (data dir fallback), `PRISM_EXE` (path to
   prismlauncher.exe when not in the default location), `PRISM_MCP_READ_ONLY=1`
-  (disable all mutations), `PRISM_NAS_BOOTSTRAP=1` (optional NAS mount hook).
+  (disable all mutations).
 - Tool results are JSON text content. `get_screenshot` returns image
   content. A tool failure comes back with `isError: true` and a plain-text
   reason - read it before retrying.

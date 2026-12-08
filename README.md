@@ -9,6 +9,27 @@ screenshots — without modifying the stock launcher. It also carries
 mod-translation support tools (lang extraction, consistency checks and
 language-pack building) that run only when explicitly called.
 
+## Fork changes (4PPL3P13XPT0)
+
+Forked from [KeiNodens/prismlauncher-mcp](https://github.com/KeiNodens/prismlauncher-mcp) at `603f5ef`:
+
+- **`link_mods`** (new): gives "Unknown provider" jars Prism metadata by hash
+  without changing versions (Modrinth sha1, then CurseForge fingerprint when
+  your own key is set). The file-level version of Prism's "Choose a mod
+  provider → Confirm for all".
+- **Prism-compatible metadata**: index files are written in Prism's own layout
+  (sha512, `mode`, `x-prismlauncher-*` fields, `metadata:curseforge` for
+  blocked files), and Prism's single-quoted files are now read correctly
+  (`remove_mod`, update checks and incompatibility warnings used to miss them).
+- **Graceful `stop_instance`**: closes the game window like clicking X (world
+  saves), waits, and only kills with `force: true`.
+- **Game detection**: `get_instance_status` / `stop_instance` also find a game
+  whose command line was rewritten, as a java child of this data dir's Prism.
+- **Portable Prism**: `prismlauncher.exe` in the data dir is used for launches.
+- **`wait_for_event`** no longer misses lines when a new launch replaces `latest.log`.
+- **Security**: `.mrpack` imports can no longer write outside the instance
+  folder (path traversal guard); the NAS-mount hook was removed.
+
 This is Layer 1 of the `prism` project (see `../PLAN.md`). Layer 2
 (`prism-bridge`, a patched Prism fork) adds live operations later; everything
 here works with an unmodified Prism Launcher installation.

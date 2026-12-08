@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { instanceDir, type PrismConfig } from "./config.js";
 import { audit, backupFiles, requireConfirm, requireWritable } from "./safety.js";
+import { tomlValue, trackedFileNames, writePrismIndex } from "./pwtoml.js";
 
 // Modrinth API v2 (no key required). Install writes the jar into the right
 // subfolder and a packwiz-style index file into .index/<slug>.pw.toml so the
@@ -58,7 +59,7 @@ export async function searchMods(
   }));
 }
 
-interface MrVersion {
+export interface MrVersion {
   id: string;
   project_id: string;
   name: string;
@@ -92,25 +93,25 @@ function sha1(buf: Buffer): string {
   return crypto.createHash("sha1").update(buf).digest("hex");
 }
 
-function writeIndexFile(indexDir: string, slug: string, filename: string, file: MrVersion["files"][number], projectId: string, versionId: string): void {
-  fs.mkdirSync(indexDir, { recursive: true });
-  const toml = [
-    `name = ${JSON.stringify(slug)}`,
-    `filename = ${JSON.stringify(filename)}`,
-    `side = "both"`,
-    ``,
-    `[download]`,
-    `url = ${JSON.stringify(file.url)}`,
-    `hash-format = "sha1"`,
-    `hash = ${JSON.stringify(file.hashes.sha1)}`,
-    ``,
-    `[update]`,
-    `[update.modrinth]`,
-    `mod-id = ${JSON.stringify(projectId)}`,
-    `version = ${JSON.stringify(versionId)}`,
-    ``,
-  ].join("\n");
-  fs.writeFileSync(path.join(indexDir, `${slug}.pw.toml`), toml, "utf8");
+// Prism's own layout for a Modrinth-tracked mod (sha512, mode 'url').
+export function writeIndexFile(
+  indexDir: string,
+  project: { id: string; slug: string; title: string },
+  version: MrVersion,
+  file: MrVersion["files"][number],
+  filename = file.filename,
+): string {
+  return writePrismIndex(indexDir, {
+    slug: project.slug,
+    name: project.title,
+    filename,
+    loaders: version.loaders,
+    mcVersions: version.game_versions,
+    releaseType: version.version_type,
+    versionNumber: version.version_number,
+    download: { mode: "url", url: file.url, hashFormat: "sha512", hash: file.hashes.sha512 },
+    update: { modrinth: { modId: project.id, version: version.id } },
+  });
 }
 
 
@@ -130,10 +131,10 @@ export function readInstalledIds(modsDir: string): Map<string, InstalledId> {
   for (const name of fs.readdirSync(indexDir)) {
     if (!name.endsWith(".pw.toml")) continue;
     const text = fs.readFileSync(path.join(indexDir, name), "utf8");
-    const mr = /\[update\.modrinth\][\s\S]*?mod-id\s*=\s*"([^"]+)"/.exec(text);
-    if (mr) out.set(mr[1], { source: "modrinth", indexFile: name });
-    const cf = /\[update\.curseforge\][\s\S]*?project-id\s*=\s*(\d+)/.exec(text);
-    if (cf) out.set(cf[1], { source: "curseforge", indexFile: name });
+    const mr = tomlValue(text, "mod-id", "update.modrinth");
+    if (mr) out.set(mr, { source: "modrinth", indexFile: name });
+    const cf = tomlValue(text, "project-id", "update.curseforge");
+    if (cf) out.set(cf, { source: "curseforge", indexFile: name });
   }
   return out;
 }
@@ -203,7 +204,7 @@ async function installOne(
     fs.writeFileSync(targetPath, buf);
   }
   if (type === "mod") {
-    writeIndexFile(path.join(targetDir, ".index"), project.slug, file.filename, file, project.id, version.id);
+    writeIndexFile(path.join(targetDir, ".index"), project, version, file);
   }
   ctx?.visited.set(project.id, { versionId: version.id, versionNumber: version.version_number });
 
@@ -378,7 +379,7 @@ export function removeMod(cfg: PrismConfig, instanceId: string, file: string, co
     for (const f of fs.readdirSync(indexDir)) {
       if (f.endsWith(".pw.toml")) {
         const content = fs.readFileSync(path.join(indexDir, f), "utf8");
-        if (content.includes(`filename = "${file.replace(/\.disabled$/, "")}"`)) {
+        if (tomlValue(content, "filename") === file.replace(/\.disabled$/, "")) {
           fs.rmSync(path.join(indexDir, f));
         }
       }

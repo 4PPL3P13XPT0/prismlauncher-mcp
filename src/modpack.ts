@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { instanceDir, type PrismConfig } from "./config.js";
 import { createInstance } from "./instances.js";
-import { audit, requireWritable } from "./safety.js";
+import { audit, requireWritable, safeJoin } from "./safety.js";
 
 // .mrpack (Modrinth pack) import, file-level:
 // - read modrinth.index.json from the zip
@@ -70,7 +70,11 @@ export async function importModpack(cfg: PrismConfig, mrpackPath: string, nameOv
       skippedServerOnly++;
       continue;
     }
-    const dest = path.join(mcDir, ...file.path.split("/"));
+    const dest = safeJoin(mcDir, file.path);
+    if (!dest) {
+      failures.push(`${file.path} (unsafe path, skipped)`);
+      continue;
+    }
     let ok = false;
     for (const url of file.downloads) {
       try {
@@ -94,7 +98,8 @@ export async function importModpack(cfg: PrismConfig, mrpackPath: string, nameOv
   for (const entry of zip.getEntries()) {
     const m = entry.entryName.match(/^(client-)?overrides\/(.+)$/);
     if (!m || entry.isDirectory) continue;
-    const dest = path.join(mcDir, ...m[2].split("/"));
+    const dest = safeJoin(mcDir, m[2]);
+    if (!dest) continue; // path traversal guard
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, entry.getData());
     overrides++;

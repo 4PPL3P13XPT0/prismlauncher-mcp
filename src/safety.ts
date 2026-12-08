@@ -24,6 +24,17 @@ export function requireConfirm(tool: string, confirm?: boolean): void {
   }
 }
 
+// Resolve a "/"-separated relative path from an archive or pack index under
+// root. Returns undefined for anything that would land outside root
+// ("..", absolute paths, drive letters), so callers can skip it.
+export function safeJoin(root: string, rel: string): string | undefined {
+  // Absolute paths, drive letters, NTFS streams and backslash tricks are never valid pack paths.
+  if (rel.startsWith("/") || rel.includes(":") || rel.includes("\\")) return undefined;
+  const base = path.resolve(root);
+  const dest = path.resolve(base, ...rel.split("/"));
+  return dest.startsWith(base + path.sep) ? dest : undefined;
+}
+
 export function backupFiles(cfg: PrismConfig, files: string[]): string | undefined {
   const existing = files.filter((f) => fs.existsSync(f));
   if (existing.length === 0) return undefined;

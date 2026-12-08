@@ -67,21 +67,8 @@ on both a test dir and your real data, register two server entries with
 different names (e.g. `prism-test`, `prism`) — and keep the real one
 `--read-only` until you trust the workflow.
 
-## NAS-backed instances (e.g. a Buffalo LinkStation)
+## Portable installs
 
-Instances that live on the NAS (`\\<NAS>\Share\<game-folder>\minecraftinstance`)
-are linked into `instances/` as per-instance symbolic links, so Prism and
-prismlauncher-mcp see one flat list.
-
-- A desktop session that already maps the NAS (e.g. drive `L:`) needs nothing.
-- A session without NAS credentials (Rin's SSH session cannot see the
-  interactive Credential Manager vault) needs the bootstrap: set
-  `PRISM_NAS_BOOTSTRAP=1`. At startup prismlauncher-mcp runs
-  `C:\dev\prism\tools\nas-mount.ps1`, which decrypts the DPAPI
-  (LocalMachine-scope) credential stored in `C:\dev\prism\nas-cred.json`
-  **inside the PC** and connects the share with `net use`. The password never
-  appears in chat, command lines from outside, or this repository.
-- One-time credential setup (desktop session, console prompt):
-  `powershell -ExecutionPolicy Bypass -File C:\dev\prism\tools\setup-nas-cred-console.ps1`
-- LocalMachine DPAPI means any local account on the PC can decrypt the blob.
-  That trade-off was explicitly accepted by the owner for this home PC.
+If `prismlauncher.exe` sits in the data dir (a portable install), the launch
+tool uses that exe automatically; `PRISM_EXE` is only needed otherwise.
+(This fork removed the upstream NAS-mount hook, `PRISM_NAS_BOOTSTRAP`.)

@@ -30,7 +30,7 @@
   バイナリ `prismlauncher-mcp`）。1プロセスが扱うデータフォルダは1つだけです。
 - 環境変数: `PRISM_DATA_DIR`（データフォルダの代替指定）、`PRISM_EXE`
   （prismlauncher.exe の場所が既定と異なる場合）、`PRISM_MCP_READ_ONLY=1`
-  （全変更を無効化）、`PRISM_NAS_BOOTSTRAP=1`（任意の NAS マウントフック）
+  （全変更を無効化）
 - ツールの結果は JSON テキストで返ります。`get_screenshot` は画像を返します。
   失敗時は `isError: true` と理由テキストが返るので、リトライ前に必ず読んで
   ください。
