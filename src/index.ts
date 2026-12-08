@@ -15,8 +15,9 @@ import {
   listGroups,
   listInstances,
   setInstanceSetting,
+  setLoaderVersion,
 } from "./instances.js";
-import { getSetting, getSettings, setSetting } from "./settings.js";
+import { getSetting, getSettings, prismRunning, setSetting } from "./settings.js";
 import { checkModUpdates, listModVersions, removeMod, setModEnabled, updateMod } from "./modrinth.js";
 import { getOptions, getWorld, listWorlds, setOption, copyWorld, backupWorld } from "./worlds.js";
 import { crossCheckMods, dedupeMod } from "./crosscheck.js";
@@ -153,6 +154,16 @@ server.registerTool(
   "list_groups",
   { description: "List instance groups from instgroups.json." },
   async () => text(listGroups(cfg)),
+);
+
+server.registerTool(
+  "set_loader_version",
+  {
+    description:
+      "Change an instance's mod loader version (Prism's Version page > Change Version), e.g. after 'Mod X requires neoforge 21.1.265 or above'. version: an exact build, 'latest' (default, newest build for the instance's Minecraft version) or 'recommended'. Only builds for the instance's own Minecraft version are accepted. Prism must be closed (it keeps the component list in memory); mmc-pack.json is backed up first.",
+    inputSchema: { id: z.string(), version: z.string().optional() },
+  },
+  async ({ id, version }) => text(await setLoaderVersion(cfg, id, version ?? "latest", prismRunning)),
 );
 
 server.registerTool(

@@ -3,7 +3,7 @@ import path from "node:path";
 import AdmZip from "adm-zip";
 import { instanceDir, instancesDir, mcpHome, type PrismConfig } from "./config.js";
 import { parseIni, stringifyIni, iniGet, iniSet } from "./ini.js";
-import { fetchIndex, resolveLwjgl, resolveLoaderVersion, LOADER_UIDS } from "./meta.js";
+import { fetchIndex, pickLoaderVersion, resolveLwjgl, resolveLoaderVersion, LOADER_UIDS } from "./meta.js";
 import { audit, backupFiles, requireConfirm, requireWritable } from "./safety.js";
 
 export interface PackComponent {
@@ -182,6 +182,37 @@ export function setInstanceGroup(cfg: PrismConfig, id: string, group: string): v
   data.groups[group].instances!.push(id);
   fs.mkdirSync(path.dirname(p), { recursive: true });
   fs.writeFileSync(p, JSON.stringify(data, null, 4) + "\n", "utf8");
+}
+
+// Change the mod loader version of an existing instance (Prism's Version page
+// > Change Version). Only builds for the instance's own Minecraft version are
+// accepted. Prism must be closed: it keeps the component list in memory, does
+// not re-read mmc-pack.json before a launch, and writes its copy back when it
+// changes, so a file edit under a running Prism is ignored or overwritten.
+export async function setLoaderVersion(cfg: PrismConfig, id: string, version = "latest", isPrismRunning: () => Promise<boolean>) {
+  requireWritable(cfg);
+  const dir = instanceDir(cfg.dataDir, id);
+  const packPath = path.join(dir, "mmc-pack.json");
+  if (!fs.existsSync(packPath)) throw new Error(`instance not found or has no mmc-pack.json: ${id}`);
+  if (await isPrismRunning()) {
+    throw new Error("Prism is running: close it first (it keeps the component list in memory and would launch the old loader or overwrite the change), then call again. launch_instance starts it fresh afterwards.");
+  }
+  const pack = JSON.parse(fs.readFileSync(packPath, "utf8")) as { components: Array<PackComponent & Record<string, unknown>> };
+  const mc = pack.components.find((c) => c.uid === "net.minecraft")?.version;
+  if (!mc) throw new Error("instance has no Minecraft component");
+  const loader = pack.components.find((c) => Object.values(LOADER_UIDS).includes(c.uid));
+  if (!loader) throw new Error("instance has no mod loader component");
+  const idx = await fetchIndex(loader.uid);
+  const picked = pickLoaderVersion(idx.versions, mc, version);
+  const from = loader.version;
+  if (picked.version === from) return { id, loader: loader.uid, version: from, changed: false };
+  const backup = backupFiles(cfg, [packPath]);
+  loader.version = picked.version;
+  loader.cachedVersion = picked.version;
+  if (picked.requires) loader.cachedRequires = picked.requires;
+  fs.writeFileSync(packPath, JSON.stringify(pack, null, 4) + "\n", "utf8");
+  audit(cfg, "set_loader_version", id, { loader: loader.uid, from, to: picked.version });
+  return { id, loader: loader.uid, minecraft: mc, from, to: picked.version, changed: true, backup };
 }
 
 export function deleteInstance(cfg: PrismConfig, id: string, confirm?: boolean) {

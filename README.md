@@ -21,6 +21,10 @@ Forked from [KeiNodens/prismlauncher-mcp](https://github.com/KeiNodens/prismlaun
   (sha512, `mode`, `x-prismlauncher-*` fields, `metadata:curseforge` for
   blocked files), and Prism's single-quoted files are now read correctly
   (`remove_mod`, update checks and incompatibility warnings used to miss them).
+- **`set_loader_version`** (new): change an instance's mod loader version
+  (`latest`, `recommended` or an exact build for its Minecraft version), the
+  file-level "Version page → Change Version". Refuses while Prism runs, since
+  Prism keeps the component list in memory.
 - **Graceful `stop_instance`**: closes the game window like clicking X (world
   saves), waits, and only kills with `force: true`.
 - **Game detection**: `get_instance_status` / `stop_instance` also find a game

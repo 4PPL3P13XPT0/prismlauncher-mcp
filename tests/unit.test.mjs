@@ -210,6 +210,22 @@ test("safeJoin keeps pack paths inside the instance", () => {
   assert.equal(safeJoin(root, "../minecraft2/x"), undefined);
 });
 
+import { pickLoaderVersion } from "../dist/meta.js";
+
+const NEO = [
+  { version: "21.1.268", releaseTime: "2026-11-20", requires: [{ uid: "net.minecraft", equals: "1.21.1" }] },
+  { version: "21.1.200", releaseTime: "2026-05-01", requires: [{ uid: "net.minecraft", equals: "1.21.1" }] },
+  { version: "21.4.10", releaseTime: "2026-12-01", requires: [{ uid: "net.minecraft", equals: "1.21.4" }] },
+];
+
+test("pickLoaderVersion stays on the instance's Minecraft version", () => {
+  assert.equal(pickLoaderVersion(NEO, "1.21.1").version, "21.1.268"); // latest for 1.21.1, not 21.4.10
+  assert.equal(pickLoaderVersion(NEO, "1.21.1", "21.1.200").version, "21.1.200");
+  assert.throws(() => pickLoaderVersion(NEO, "1.21.1", "21.4.10")); // wrong MC version
+  assert.throws(() => pickLoaderVersion(NEO, "1.21.1", "recommended")); // none marked
+  assert.throws(() => pickLoaderVersion(NEO, "1.20.1"));
+});
+
 test("isCfPickDowngrade only fires for a strictly older pick", () => {
   const files = [
     { id: 10, fileDate: "2026-01-01T00:00:00Z" },

@@ -34,11 +34,14 @@ export async function setSetting(cfg: PrismConfig, key: string, value: string, s
   fs.writeFileSync(p, stringifyIni(ini), "utf8");
   audit(cfg, "set_setting", "global", { key, value, section });
   // Many global keys are read at Prism startup only.
+  return { key, value, section, requiresPrismRestart: await prismRunning() };
+}
+
+export async function prismRunning(): Promise<boolean> {
   const { execFile } = await import("node:child_process");
-  const running = await new Promise<boolean>((resolve) => {
+  return new Promise<boolean>((resolve) => {
     execFile("powershell.exe", ["-NoProfile", "-Command", "if (Get-Process prismlauncher -ErrorAction SilentlyContinue) { 'yes' }"], (err, stdout) =>
       resolve(!err && stdout.includes("yes")),
     );
   });
-  return { key, value, section, requiresPrismRestart: running };
 }

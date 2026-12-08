@@ -45,6 +45,25 @@ export function resolveLwjgl(mc: MetaVersion): string | undefined {
   return req?.equals ?? req?.suggests;
 }
 
+// For changing an existing instance's loader: only builds that pin this exact
+// Minecraft version qualify. wanted = an exact version, "recommended", or
+// "latest" (newest by release time; Prism's meta has no recommended NeoForge).
+export function pickLoaderVersion(versions: MetaVersion[], mcVersion: string, wanted = "latest"): MetaVersion {
+  const pool = versions.filter((v) => v.requires?.some((r) => r.uid === "net.minecraft" && r.equals === mcVersion));
+  if (pool.length === 0) throw new Error(`no loader builds for Minecraft ${mcVersion}`);
+  if (wanted === "recommended") {
+    const rec = pool.find((v) => v.recommended);
+    if (!rec) throw new Error(`no recommended build for Minecraft ${mcVersion}; use "latest" or an exact version`);
+    return rec;
+  }
+  if (wanted === "latest") {
+    return [...pool].sort((a, b) => (b.releaseTime ?? "").localeCompare(a.releaseTime ?? ""))[0]!;
+  }
+  const hit = pool.find((v) => v.version === wanted);
+  if (!hit) throw new Error(`loader version ${wanted} is not a build for Minecraft ${mcVersion}`);
+  return hit;
+}
+
 export function resolveLoaderVersion(
   versions: MetaVersion[],
   mcVersion: string,
